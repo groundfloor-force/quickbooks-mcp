@@ -15,6 +15,8 @@ export interface CreateRefundReceiptInput {
   deposit_to_account_ref?: string;
   txn_date?: string;
   doc_number?: string;
+  /** Reference no. (PaymentRefNum), e.g. Square's refund id (gd-qbo-worker DECISIONS 174); QuickBooks keeps 21 characters. */
+  payment_ref_num?: string;
   private_note?: string;
   global_tax_calculation?: "TaxExcluded" | "TaxInclusive" | "NotApplicable";
 }
@@ -51,6 +53,9 @@ export async function createQuickbooksRefundReceipt(data: CreateRefundReceiptInp
     }
     if (data.doc_number) {
       refundReceiptPayload.DocNumber = data.doc_number;
+    }
+    if (data.payment_ref_num) {
+      refundReceiptPayload.PaymentRefNum = data.payment_ref_num;
     }
     if (data.private_note) {
       refundReceiptPayload.PrivateNote = data.private_note;

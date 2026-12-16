@@ -20,6 +20,9 @@ const toolSchema = z.object({
   deposit_to_account_ref: z.string().optional().describe("Account to debit from"),
   txn_date: z.string().optional().describe("Transaction date (YYYY-MM-DD)"),
   doc_number: z.string().optional().describe("Document number"),
+  payment_ref_num: z.string().min(1).max(21).optional().describe(
+    "Reference no. (PaymentRefNum), e.g. the card processor's refund id. QuickBooks keeps 21 characters."
+  ),
   private_note: z.string().optional().describe("Private note"),
   global_tax_calculation: z.enum(["TaxExcluded", "TaxInclusive", "NotApplicable"]).optional().describe("Non-US companies only: whether unit prices exclude or include tax"),
 });

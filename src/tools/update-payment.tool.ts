@@ -9,7 +9,9 @@ const lineSchema = z.object({
   amount: z.number().positive().describe("Amount to apply to this transaction"),
   linked_txn: z.array(z.object({
     txn_id: z.string().min(1).describe("Transaction ID (e.g. the invoice's)"),
-    txn_type: z.string().min(1).describe("Invoice or CreditMemo"),
+    txn_type: z.enum(["Invoice", "CreditMemo", "JournalEntry"]).describe(
+      "Invoice, CreditMemo, or JournalEntry (a journal entry that debits this payment's customer, e.g. a refunded double charge)"
+    ),
   })).min(1).describe("Linked transactions"),
 });
 
@@ -30,7 +32,7 @@ const toolSchema = z.object({
     "Account ID to move the payment to (DepositToAccountRef), e.g. Undeposited Funds or a bank account. Refused if the payment is already in a bank deposit."
   ),
   line: z.array(lineSchema).min(1).optional().describe(
-    "The payment's FULL Line array: which invoices it applies to and how much (it replaces every line). Lines may link an Invoice or a CreditMemo. Refused if what the lines apply (invoice lines minus credit-memo lines) would exceed the payment's total, or go below zero."
+    "The payment's FULL Line array: which invoices it applies to and how much (it replaces every line). Lines may link an Invoice, a CreditMemo or a JournalEntry. Refused if what the lines apply (invoice and journal-entry lines minus credit-memo lines) would exceed the payment's total, or go below zero, or if a linked journal entry does not debit the payment's customer by at least what is applied to it."
   ),
 });
 
