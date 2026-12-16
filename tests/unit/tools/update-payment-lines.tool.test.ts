@@ -93,10 +93,10 @@ describe('update_payment: line (which invoices a payment applies to, and how muc
     expect(mockQuickBooksInstance.updatePayment).not.toHaveBeenCalled();
   });
 
-  it('a line linking anything but an invoice or a credit memo is refused (its effect on the total is not known)', async () => {
+  it('a line linking anything but an invoice, a credit memo or a journal entry is refused (its effect on the total is not known)', async () => {
     reads(p124362);
-    const r = await run({ id: '124362', sync_token: '3', line: [{ amount: 1, linked_txn: [{ txn_id: '9', txn_type: 'JournalEntry' }] }] });
-    expect(text(r)).toMatch(/^Error updating payment: .*Invoice or CreditMemo/);
+    const r = await run({ id: '124362', sync_token: '3', line: [{ amount: 1, linked_txn: [{ txn_id: '9', txn_type: 'Expense' }] }] });
+    expect(text(r)).toMatch(/^Error updating payment: .*an Invoice, CreditMemo or JournalEntry only \(got Expense 9\)/);
     expect(mockQuickBooksInstance.updatePayment).not.toHaveBeenCalled();
   });
 

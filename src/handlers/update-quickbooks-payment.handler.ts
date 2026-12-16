@@ -28,26 +28,55 @@ export interface UpdatePaymentInput {
 const cents = (v: unknown) => Math.round(Number(v) * 100);
 const dollars = (c: number) => `${c < 0 ? '-' : ''}$${(Math.abs(c) / 100).toFixed(2)}`;
 
+const LINKABLE = new Set(['Invoice', 'CreditMemo', 'JournalEntry']);
+
 /**
- * Why these lines may not replace the payment's (null = they may). What a payment applies is its invoice lines minus
- * its credit-memo lines (QuickBooks: UnappliedAmt = TotalAmt - that); it may not exceed the total, nor go below zero.
+ * Why these lines may not replace the payment's (null = they may). What a payment applies is its invoice and
+ * journal-entry lines minus its credit-memo lines (QuickBooks: UnappliedAmt = TotalAmt - that); it may not exceed the
+ * total, nor go below zero. A JournalEntry line is a charge on the customer, like an invoice (gd-qbo-worker DECISIONS
+ * 174: a refunded double charge); journalEntryProblem checks the entry itself.
  */
 export function lineProblem(line: NonNullable<UpdatePaymentInput['line']>, totalCents: number): string | null {
   let applied = 0;
   for (const l of line) {
     for (const t of l.linked_txn) {
-      if (t.txn_type !== 'Invoice' && t.txn_type !== 'CreditMemo') {
-        return `a line may link an Invoice or CreditMemo only (got ${t.txn_type} ${t.txn_id})`;
+      if (!LINKABLE.has(t.txn_type)) {
+        return `a line may link an Invoice, CreditMemo or JournalEntry only (got ${t.txn_type} ${t.txn_id})`;
       }
     }
     const types = new Set(l.linked_txn.map((t) => t.txn_type));
-    if (types.size > 1) return 'a line links an Invoice and a CreditMemo together; give each its own line';
+    if (types.size > 1) return `a line links ${[...types].join(' and ')} together; give each its own line`;
     applied += types.has('CreditMemo') ? -cents(l.amount) : cents(l.amount);
   }
   if (!Number.isFinite(totalCents)) return 'the payment\'s total could not be read';
   if (applied > totalCents) return `the lines would apply ${dollars(applied)}, but the payment's total is ${dollars(totalCents)}`;
   if (applied < 0) return `the lines apply less than nothing (${dollars(applied)})`;
   return null;
+}
+
+/** What the lines apply to each journal entry they link, in cents (one line links one type: lineProblem). */
+export function journalEntryCents(line: NonNullable<UpdatePaymentInput['line']>): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const l of line) {
+    for (const t of l.linked_txn) {
+      if (t.txn_type === 'JournalEntry') out.set(String(t.txn_id), (out.get(String(t.txn_id)) ?? 0) + cents(l.amount));
+    }
+  }
+  return out;
+}
+
+/**
+ * Why a payment of this customer may not be applied to this journal entry (null = it may): its Debit lines naming the
+ * customer must come to at least what is applied to it. A credit line naming the customer, or a debit naming no one,
+ * is no charge on the customer.
+ */
+export function journalEntryProblem(entry: any, id: string, customerId: string, appliedCents: number): string | null {
+  const debited = (entry.Line ?? [])
+    .filter((l: any) => l?.JournalEntryLineDetail?.PostingType === 'Debit'
+      && String(l.JournalEntryLineDetail.Entity?.EntityRef?.value ?? '') === customerId)
+    .reduce((sum: number, l: any) => sum + cents(l.Amount), 0);
+  if (debited >= appliedCents) return null;
+  return `journal entry ${id} debits customer ${customerId} by ${dollars(debited)}, less than the ${dollars(appliedCents)} applied to it`;
 }
 
 /** A real calendar date written YYYY-MM-DD (2026-02-30 is not one). */
@@ -110,6 +139,23 @@ export async function updateQuickbooksPayment(data: UpdatePaymentInput): Promise
     if (data.line) {
       const why = lineProblem(data.line, cents(data.total_amt ?? current.TotalAmt));
       if (why) return { result: null, isError: true, error: `payment ${data.id}: ${why}; nothing was changed` };
+      // A journal entry is read before the payment is applied to it (DECISIONS 174): it must be this customer's charge.
+      const customerId = String(data.customer_ref ?? current.CustomerRef?.value ?? '');
+      const refuse = (reason: string) => ({ result: null, isError: true, error: `payment ${data.id}: ${reason}; nothing was changed` });
+      for (const [jeId, appliedCents] of journalEntryCents(data.line)) {
+        if (!customerId) return refuse(`payment ${data.id} has no customer, so it cannot be applied to journal entry ${jeId}`);
+        let entry: any;
+        try {
+          entry = await new Promise((resolve, reject) => {
+            (quickbooks as any).getJournalEntry(jeId, (err: any, je: any) => (err ? reject(err) : resolve(je)));
+          });
+        } catch (err) {
+          return refuse(`journal entry ${jeId} could not be read: ${formatError(err)}`);
+        }
+        if (!entry) return refuse(`journal entry ${jeId} could not be read: QuickBooks returned nothing`);
+        const problem = journalEntryProblem(entry, jeId, customerId, appliedCents);
+        if (problem) return refuse(problem);
+      }
     }
     if (data.deposit_to_account) {
       const deposit = (current.LinkedTxn ?? []).find((t: any) => t?.TxnType === 'Deposit');
